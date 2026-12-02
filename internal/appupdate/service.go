@@ -171,7 +171,10 @@ func (s *Service) Check() Snapshot {
 			s.state.Phase = "current"
 		} else {
 			s.state.Phase = "available"
-			s.state.Release = &ReleaseInfo{Version: rel.Version, Notes: rel.Notes, Date: rel.PublishedAt.UTC().Format(time.RFC3339)}
+			s.state.Release = &ReleaseInfo{Version: rel.Version, Notes: rel.Notes}
+			if !rel.PublishedAt.IsZero() {
+				s.state.Release.Date = rel.PublishedAt.UTC().Format(time.RFC3339)
+			}
 		}
 		next := s.changedLocked()
 		s.mu.Unlock()
