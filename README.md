@@ -14,6 +14,27 @@ macOS 自用默认应用工具。从已安装应用出发浏览文件类型和 U
 
 也可以把一个或多个普通文件拖到已打开的窗口：查看按文件类型去重的识别清单，统一选择应用，预览后开始设置。设置影响该类型的所有同类文件；不支持或无法识别的输入逐项说明，识别本身不保存文件路径。清单支持追加及可选保存手动关联；执行、结果和恢复沿用批量设置。具体规则及验证边界见[拖入文件规格](docs/file-drop-associations.md)与[验收记录](docs/file-drop-associations-validation.md)。
 
+## 安装
+
+通过 Homebrew 安装已发布版本（仅 Apple Silicon，macOS Ventura（13）或更高版本）：
+
+```sh
+brew tap sunven/tap
+brew install --cask default-apps
+```
+
+部分 Homebrew 版本可能先提示运行 `brew trust sunven/tap`。
+
+通过 Homebrew 安装后，建议用 `brew upgrade --cask default-apps` 更新，不要同时使用应用内更新管理同一副本。
+
+首次启动如被 Gatekeeper 拦截，按实际安装位置执行：
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/Default Apps.app"
+```
+
+也可以直接下载 v0.1.10：https://github.com/sunven/default-apps/releases/download/v0.1.10/default-apps-darwin-arm64.zip，SHA-256 为 `94ae5ea540dff568df85bdf3f752759deaf362dc1917b57f01d097291af9cd08`。
+
 日常使用从普通应用启动：
 
 ```sh
