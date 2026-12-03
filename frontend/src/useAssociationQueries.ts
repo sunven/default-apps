@@ -1,10 +1,10 @@
-import {useCallback,useEffect,useRef} from 'react'
+import {useCallback,useEffect,useMemo,useRef} from 'react'
 import {Events} from '@wailsio/runtime'
 import type {} from '../bindings/github.com/wailsapp/wails/v3/internal/eventdata'
 import type {Association,DefaultObservation,QueryResult} from '../bindings/github.com/sunven/default-apps/internal/association/models'
 import type {Entry} from '../bindings/github.com/sunven/default-apps/internal/catalog/models'
 import {useQueryModule,useQueryObservations} from './QueryObservations'
-import type {QueryWatch} from './associationQueries'
+import {associationID,type QueryWatch} from './associationQueries'
 import {notify,dismissNotification} from './Notifications'
 
 // Trustworthy mirrors association.DefaultObservation.Trustworthy in Go.
@@ -12,7 +12,7 @@ export const isTrustworthy=(observation:DefaultObservation|undefined)=>!!observa
 
 export function observationFor(state:{observations?:QueryResult[]|null}|null|undefined,association:Association,observations?:Record<string,QueryResult>):DefaultObservation|undefined {
  const snapshot=state?.observations?.find(value=>value.association.kind===association.kind&&value.association.key===association.key)
- const current=observations?.[`${association.kind}:${association.key}`]
+ const current=observations?.[associationID(association)]
  return (current&&(!snapshot||current.version>=snapshot.version)?current:snapshot)?.default
 }
 
@@ -28,8 +28,10 @@ type Options={
 // belong to the window's query module, also used by the two batch panels.
 export function useAssociationQueries({selected,entries,snapshotObservations,getVisibleAssociationIDs}:Options){
  const queries=useQueryModule()
- const current=useQueryObservations(selected?.resolved?[selected.association]:[],'selected')
- const background=useQueryObservations(entries.filter(entry=>entry.resolved).map(entry=>entry.association),'background')
+ const selectedAssociations=useMemo(()=>selected?.resolved?[selected.association]:[],[selected?.resolved,selected?.association.kind,selected?.association.key])
+ const backgroundAssociations=useMemo(()=>entries.filter(entry=>entry.resolved).map(entry=>entry.association),[entries])
+ const current=useQueryObservations(selectedAssociations,'selected')
+ const background=useQueryObservations(backgroundAssociations,'background')
  const requestVersion=useRef(0)
  useEffect(()=>{for(const value of snapshotObservations??[])queries.accept(value)},[queries,snapshotObservations])
  useEffect(()=>()=>{++requestVersion.current},[selected?.id])

@@ -1,4 +1,5 @@
 import type {Association,QueryResult} from '../bindings/github.com/sunven/default-apps/internal/association/models'
+import {message} from './errors'
 
 export const associationID=(association:Association)=>`${association.kind}:${association.key}`
 export type QueryAdapter={
@@ -85,7 +86,7 @@ export class AssociationQueries {
      }else this.accept(result,job.token)
     }
    }catch(error){
-    this.recordFailure(job,error instanceof Error?error.message:String(error))
+    this.recordFailure(job,message(error))
    }finally{
     job.finish()
     if(job.generation===this.generation){

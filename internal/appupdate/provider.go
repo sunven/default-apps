@@ -131,7 +131,7 @@ func NewProvider(client *http.Client, baseURL string) (updater.Provider, error) 
 	p, err := github.New(github.Config{
 		Repository: Repository, BaseURL: baseURL, HTTPClient: &copyClient, ChecksumAsset: "SHA256SUMS",
 		AssetMatcher: func(req updater.CheckRequest, assets []github.ReleaseAsset) int {
-			if req.Platform != "darwin" || req.Arch != "arm64" {
+			if !supportedPlatform(req.Platform, req.Arch) {
 				return -1
 			}
 			found := -1

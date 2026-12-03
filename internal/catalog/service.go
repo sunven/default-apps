@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -115,7 +116,7 @@ func (s *Service) Resolve(ctx context.Context, inputs []Input) ([]Entry, error) 
 			if !exists {
 				index = len(entries)
 				indices[id] = index
-				entries = append(entries, Entry{ID: id, Association: association.Association{Kind: "scheme", Key: scheme}, Name: scheme, Resolved: true, Extensions: []string{}, MIMETypes: []string{}, Sources: []Source{}, DiagnosticIdentifiers: []string{}})
+				entries = append(entries, resolvedEntry(id, association.Association{Kind: "scheme", Key: scheme}, scheme))
 			}
 			entries[index].Sources = appendSource(entries[index].Sources, source)
 			continue
@@ -189,7 +190,7 @@ func (s *Service) Resolve(ctx context.Context, inputs []Input) ([]Entry, error) 
 			if !exists {
 				index = len(entries)
 				indices[id] = index
-				entries = append(entries, Entry{ID: id, Association: association.Association{Kind: "file", Key: match.Identifier}, Name: match.Name, Resolved: true, Extensions: []string{}, MIMETypes: []string{}, Sources: []Source{}, DiagnosticIdentifiers: []string{}})
+				entries = append(entries, resolvedEntry(id, association.Association{Kind: "file", Key: match.Identifier}, match.Name))
 			}
 			entry := &entries[index]
 			entry.Extensions = union(entry.Extensions, match.Extensions...)
@@ -203,11 +204,13 @@ func (s *Service) Resolve(ctx context.Context, inputs []Input) ([]Entry, error) 
 	return entries, nil
 }
 
+func resolvedEntry(id string, a association.Association, name string) Entry {
+	return Entry{ID: id, Association: a, Name: name, Resolved: true, Extensions: []string{}, MIMETypes: []string{}, Sources: []Source{}, DiagnosticIdentifiers: []string{}}
+}
+
 func appendSource(sources []Source, source Source) []Source {
-	for _, existing := range sources {
-		if existing == source {
-			return sources
-		}
+	if slices.Contains(sources, source) {
+		return sources
 	}
 	return append(sources, source)
 }
@@ -223,14 +226,7 @@ func unresolved(input Input, source Source, reason string) Entry {
 
 func union(values []string, additions ...string) []string {
 	for _, addition := range additions {
-		found := false
-		for _, value := range values {
-			if value == addition {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !slices.Contains(values, addition) {
 			values = append(values, addition)
 		}
 	}

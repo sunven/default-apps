@@ -45,7 +45,7 @@ func (s *Service) refreshRecovery() error {
 		s.mu.Unlock()
 		return nil
 	}
-	if r := s.findRequestLocked(req.RequestID); r != nil && r.Phase == "resolved" {
+	if r := s.findRequestLocked(req.RequestID); r != nil && r.Phase == phaseResolved {
 		s.mu.Unlock()
 		return nil
 	}
@@ -73,7 +73,7 @@ func (s *Service) resolvedRequestIDs() map[string]bool {
 	defer s.mu.Unlock()
 	ids := map[string]bool{}
 	for _, req := range s.state.Requests {
-		if req.Phase == "resolved" {
+		if req.Phase == phaseResolved {
 			ids[req.RequestID] = true
 		}
 	}

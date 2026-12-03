@@ -61,14 +61,15 @@ type Service struct {
 	startup     sync.Once
 	transferred bool
 	closed      bool
+	staging     string
 }
 
 func NewService(options Options, changes *change.Service) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{options: options, changes: changes, ctx: ctx, cancel: cancel, executable: os.Executable, validate: validateBundle,
 		state: Snapshot{CurrentVersion: options.CurrentVersion, Phase: "idle", DisabledReason: options.DisabledReason, ReleaseURL: ReleaseURL}}
-	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
-		s.state.DisabledReason = "本轮更新仅支持 macOS Apple Silicon。"
+	if !supportedPlatform(runtime.GOOS, runtime.GOARCH) {
+		s.state.DisabledReason = platformUnsupported
 	}
 	if s.state.DisabledReason != "" {
 		s.state.Phase = "disabled"
@@ -223,6 +224,9 @@ func (s *Service) Download() (Snapshot, error) {
 			s.state.Error = "下载或校验失败：" + err.Error()
 		} else {
 			s.state.Phase = "ready"
+			if path := s.engine.DownloadedPath(); path != "" {
+				s.staging = filepath.Dir(path)
+			}
 		}
 		next := s.changedLocked()
 		s.mu.Unlock()
@@ -305,18 +309,24 @@ func Close(s *Service) {
 		return
 	}
 	s.mu.Lock()
-	transferred := s.transferred
+	transferred, staging := s.transferred, s.staging
 	s.mu.Unlock()
 	if transferred || s.engine == nil {
 		return
 	}
-	path := s.engine.DownloadedPath()
-	if path == "" {
-		return
+	if staging == "" {
+		// The download never reached ready; fall back to the engine's staging
+		// location, identified by the updater's temp directory naming.
+		path := s.engine.DownloadedPath()
+		if path == "" {
+			return
+		}
+		if parent := filepath.Dir(path); strings.HasPrefix(filepath.Base(parent), "wails-update-") {
+			staging = parent
+		}
 	}
-	parent := filepath.Dir(path)
-	if strings.HasPrefix(filepath.Base(parent), "wails-update-") {
-		_ = os.RemoveAll(parent)
+	if staging != "" {
+		_ = os.RemoveAll(staging)
 	}
 }
 

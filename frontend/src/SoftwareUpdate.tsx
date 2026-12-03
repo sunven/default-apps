@@ -5,10 +5,12 @@ import { HStack } from '@astryxdesign/core/HStack'
 import { Text } from '@astryxdesign/core/Text'
 import { VStack } from '@astryxdesign/core/VStack'
 import {useCallback, useEffect, useRef, useState} from 'react'
-import {Browser, Events} from '@wailsio/runtime'
+import {Browser} from '@wailsio/runtime'
 import {Check, Download, GetSnapshot, Restart} from '../bindings/github.com/sunven/default-apps/internal/appupdate/service'
 import type {Snapshot} from '../bindings/github.com/sunven/default-apps/internal/appupdate/models'
 import {Dialog} from './Dialog'
+import {message} from './errors'
+import {useSnapshotChannel} from './useSnapshotChannel'
 import {dismissNotification, notify} from './Notifications'
 
 const busyPhases = new Set(['checking', 'downloading', 'verifying', 'staging', 'restarting'])
@@ -20,40 +22,18 @@ const phaseLabels: Record<string,string> = {
 
 // Progress stays in this small subtree instead of rerendering the browser lists.
 export function SoftwareUpdate() {
- const [state,setState] = useState<Snapshot|null>(null)
+ const {snapshot:state,accept,snapshotError,loadingSnapshot,retrySnapshot}=useSnapshotChannel<Snapshot>({event:'defaultapps:update',load:GetSnapshot,label:'更新状态'})
  const [open,setOpen] = useState(false)
  const [confirm,setConfirm] = useState(false)
  const [error,setError] = useState('')
- const [snapshotError,setSnapshotError] = useState('')
- const [loadingSnapshot,setLoadingSnapshot] = useState(false)
  const [sending,setSending] = useState(false)
- const mounted = useRef(true), version = useRef(-1), inFlight = useRef(false)
+ const mounted = useRef(true), inFlight = useRef(false)
  const announced = useRef(new Set<string>())
- const snapshotRequest = useRef<symbol|null>(null)
- const accept = useCallback((value:Snapshot) => {
-  if (!mounted.current || value.version <= version.current) return
-  version.current = value.version
-  setState(value)
-  setSnapshotError('')
- },[])
- const retrySnapshot = useCallback(async () => {
-  if(!mounted.current || snapshotRequest.current || version.current >= 0) return
-  const request=Symbol();snapshotRequest.current=request;setLoadingSnapshot(true)
-  try {
-   const value=await GetSnapshot()
-   if(mounted.current && snapshotRequest.current===request) accept(value)
-  } catch(value) {
-   if(mounted.current && snapshotRequest.current===request && version.current<0) setSnapshotError(`无法读取更新状态：${String(value)}`)
-  } finally {
-   if(snapshotRequest.current===request){snapshotRequest.current=null;if(mounted.current)setLoadingSnapshot(false)}
-  }
- },[accept])
  useEffect(() => {
   mounted.current = true
-  const off = Events.On('defaultapps:update', event => accept(event.data))
-  void retrySnapshot()
-  return () => { mounted.current = false;snapshotRequest.current=null;off() }
- },[accept,retrySnapshot])
+  return () => { mounted.current = false }
+ },[])
+
  const show = useCallback(() => { setOpen(true);setConfirm(false);dismissNotification('app:update');void retrySnapshot() },[retrySnapshot])
  useEffect(() => {
   if(!state?.error || open) return
@@ -76,7 +56,7 @@ export function SoftwareUpdate() {
   if(inFlight.current) return
   inFlight.current=true;setSending(true);setError('')
   try { const value=await operation();accept(value);if(mounted.current&&close){setOpen(false);setConfirm(false)} }
-  catch(value){if(mounted.current)setError(String(value))}
+  catch(value){if(mounted.current)setError(message(value))}
   finally{inFlight.current=false;if(mounted.current)setSending(false)}
  }
  const close = () => {setOpen(false);setConfirm(false)}
@@ -108,7 +88,7 @@ export function SoftwareUpdate() {
     {snapshotError?<p className="change-error" role="alert">{snapshotError}</p>:null}
     {error||state?.error?<p className="change-error" role="alert">{error||state?.error}</p>:null}
     <HStack gap={2} align="center" className="update-actions">
-     <Button label="打开发布页" variant="secondary" onClick={()=>{setError('');void Browser.OpenURL(state?.releaseURL??'https://github.com/sunven/default-apps/releases/latest').catch(value=>setError(String(value)))}}/>
+     <Button label="打开发布页" variant="secondary" onClick={()=>{setError('');void Browser.OpenURL(state?.releaseURL??'https://github.com/sunven/default-apps/releases/latest').catch(value=>setError(message(value)))}}/>
      {snapshotError?<Button label="重试读取更新状态" variant="secondary" isLoading={loadingSnapshot} onClick={()=>void retrySnapshot()}/>:null}
      {state&&!state.disabledReason?<>
       {state.phase==='ready'?<Button label="重启安装" variant="primary" isDisabled={busy||confirm} onClick={()=>setConfirm(true)}/>:<>

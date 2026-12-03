@@ -2,12 +2,12 @@ import { Button } from '@astryxdesign/core/Button'
 import { HStack } from '@astryxdesign/core/HStack'
 import { Text } from '@astryxdesign/core/Text'
 import {useCallback,useEffect,useRef,useState} from 'react'
-import {Events} from '@wailsio/runtime'
-import type {} from '../bindings/github.com/wailsapp/wails/v3/internal/eventdata'
 import {GetSnapshot,Submit,Requery,ReconcileSubmission} from '../bindings/github.com/sunven/default-apps/internal/change/service'
 import type {Snapshot,Request,Submission} from '../bindings/github.com/sunven/default-apps/internal/change/models'
 import type {AppCopy,Association,DefaultObservation,QueryResult} from '../bindings/github.com/sunven/default-apps/internal/association/models'
-import {observationFor} from './useAssociationQueries'
+import {observationFor,isTrustworthy} from './useAssociationQueries'
+import {useSnapshotChannel} from './useSnapshotChannel'
+import {message as errorText} from './errors'
 import {notify,dismissNotification,isNotificationVisible} from './Notifications'
 
 const pendingKey='defaultapps.submission.v1'
@@ -15,33 +15,20 @@ function savedSubmission():Submission|null {
  try {const saved=JSON.parse(sessionStorage.getItem(pendingKey)??'null');return saved?.version===1&&saved.input?.requestID&&saved.input?.association?.key&&saved.input?.targetPath?saved.input:null} catch{return null}
 }
 export function useChanges(){
- const [state,setState]=useState<Snapshot|null>(null)
+ const historicalRequests=useRef(new Set<string>())
+ const inFlight=useRef(false),reconciling=useRef(false),reconcileAgain=useRef(false),mounted=useRef(true)
  const [message,setMessage]=useState('')
- const [snapshotError,setSnapshotError]=useState('')
- const [loadingSnapshot,setLoadingSnapshot]=useState(false)
  const [sending,setSending]=useState(false)
  const [pending,setPending]=useState<Submission|null>(savedSubmission)
- const historicalRequests=useRef(new Set<string>())
  const pendingRef=useRef(pending)
- const snapshotRequest=useRef<symbol|null>(null)
- const version=useRef(-1),inFlight=useRef(false),reconciling=useRef(false),reconcileAgain=useRef(false),mounted=useRef(true)
  const forget=useCallback(()=>{sessionStorage.removeItem(pendingKey);pendingRef.current=null;if(mounted.current)setPending(null)},[])
- const accept=useCallback((value:Snapshot)=>{if(!mounted.current||value.version<=version.current)return;version.current=value.version;setState(value);setSnapshotError('');const original=pendingRef.current;if(original&&value.requests?.some(r=>r.requestID===original.requestID&&r.association.kind===original.association.kind&&r.association.key===original.association.key&&r.target.path===original.targetPath)){forget();setMessage('')}},[forget])
- const retrySnapshot=useCallback(async()=>{
-  if(!mounted.current||snapshotRequest.current||version.current>=0)return
-  const request=Symbol();snapshotRequest.current=request;setLoadingSnapshot(true)
-  try {
-   const value=await GetSnapshot()
-   if(!mounted.current||snapshotRequest.current!==request)return
-   if(version.current<0)for(const item of value.requests??[])if(item.phase==='resolved')historicalRequests.current.add(item.requestID)
-   accept(value)
-  }catch(error){
-   if(mounted.current&&snapshotRequest.current===request&&version.current<0)setSnapshotError(`无法读取修改状态：${String(error)}`)
-  }finally{
-   if(snapshotRequest.current===request){snapshotRequest.current=null;if(mounted.current)setLoadingSnapshot(false)}
-  }
- },[accept])
- useEffect(()=>{mounted.current=true;const off=Events.On('defaultapps:change',event=>accept(event.data));void retrySnapshot();return()=>{mounted.current=false;snapshotRequest.current=null;off()}},[accept,retrySnapshot])
+ const {snapshot:state,accept,snapshotError,loadingSnapshot,retrySnapshot}=useSnapshotChannel<Snapshot>({event:'defaultapps:change',load:GetSnapshot,label:'修改状态',
+  onLoaded:value=>{for(const item of value.requests??[])if(item.phase==='resolved')historicalRequests.current.add(item.requestID)},
+  onAccepted:value=>{
+   const original=pendingRef.current
+   if(original&&value.requests?.some(r=>r.requestID===original.requestID&&r.association.kind===original.association.kind&&r.association.key===original.association.key&&r.target.path===original.targetPath)){forget();setMessage('')}
+  }})
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[])
  const recoverReply=useCallback(async function reconcile(){
   if(!pending)return
   if(reconciling.current){reconcileAgain.current=true;return}
@@ -53,7 +40,7 @@ export function useChanges(){
    if(!pendingRef.current)return
    if(result.state==='decided'&&result.result){forget();setMessage(result.result.outcome==='existing'?'已找到原修改请求。':result.result.message)}
    else setMessage('原请求仍在核对受理条件，受理结果待确认。')
-  }catch(error){if(mounted.current)setMessage(`无法核对原请求：${String(error)}`)}
+  }catch(error){if(mounted.current)setMessage(`无法核对原请求：${errorText(error)}`)}
   finally{reconciling.current=false;if(reconcileAgain.current){reconcileAgain.current=false;if(mounted.current&&pendingRef.current?.requestID===pending.requestID)void reconcile()}}
  },[pending,accept,forget])
  // A reload or the next authoritative update recovers the same admission. This
@@ -61,14 +48,14 @@ export function useChanges(){
  useEffect(()=>{if(!sending&&pending)void recoverReply()},[state?.version,sending,pending,recoverReply])
  const submit=async(association:Association,target:AppCopy,observed:DefaultObservation,recoveryRequestID='')=>{
   if(!state||inFlight.current||state.busy||state.batchBlocked||state.quit?.exiting||state.quit?.restarting||(state.quit?.prompt&&state.quit.intent==='update')||pending)return
-  const input={requestID:crypto.randomUUID(),recoveryRequestID,association,targetPath:target.path,expected:{known:observed.known&&!observed.stale&&!observed.error,path:observed.app?.path??''}}
+  const input={requestID:crypto.randomUUID(),recoveryRequestID,association,targetPath:target.path,expected:{known:isTrustworthy(observed),path:observed.app?.path??''}}
   try{sessionStorage.setItem(pendingKey,JSON.stringify({version:1,input}))}catch{setMessage('无法保存原请求标识，请恢复会话存储后再修改。');return}
   inFlight.current=true;pendingRef.current=input;setPending(input);setSending(true);setMessage('')
   try{const result=await Submit(input);if(!mounted.current)return;accept(result.snapshot);if(result.outcome==='interrupted'){setMessage(result.message)}else{forget();setMessage(result.outcome==='accepted'||result.outcome==='existing'?'':result.message)}}
-  catch(error){if(mounted.current&&pendingRef.current?.requestID===input.requestID)setMessage(`提交应答中断，受理结果待确认。${String(error)}`)}
+  catch(error){if(mounted.current&&pendingRef.current?.requestID===input.requestID)setMessage(`提交应答中断，受理结果待确认。${errorText(error)}`)}
   finally{inFlight.current=false;if(mounted.current)setSending(false)}
  }
- const retry=async(association:Association)=>{try{accept(await Requery(association));setMessage('')}catch(error){setMessage(`重新查询失败：${String(error)}`)}}
+ const retry=async(association:Association)=>{try{accept(await Requery(association));setMessage('')}catch(error){setMessage(`重新查询失败：${errorText(error)}`)}}
  return {state,message,snapshotError,loadingSnapshot,retrySnapshot,sending,pending,historicalRequests,accept,blocked:!state||state.busy||!!state.batchBlocked||!!state.quit?.exiting||!!state.quit?.restarting||!!(state.quit?.prompt&&state.quit.intent==='update')||sending||!!pending,submit,retry,recoverReply}
 }
 export type Changes=ReturnType<typeof useChanges>

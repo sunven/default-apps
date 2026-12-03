@@ -19,7 +19,7 @@ func (s *Service) decidedLocked(in Submission) *SubmitResult {
 		return nil
 	}
 	if !sameSubmission(previous.input, in) {
-		return &SubmitResult{Outcome: "conflict", Message: "请求标识已用于另一项修改。", Snapshot: clone(s.state)}
+		return &SubmitResult{Outcome: "conflict", Message: msgRequestIDReused, Snapshot: clone(s.state)}
 	}
 	result := clone(previous.result)
 	result.Snapshot = clone(s.state)
@@ -40,23 +40,23 @@ func (s *Service) ReconcileSubmission(in Submission) Reconciliation {
 	defer s.mu.Unlock()
 	snapshot := clone(s.state)
 	if s.state.Quit.Exiting {
-		return Reconciliation{State: "decided", Result: &SubmitResult{Outcome: "exiting", Message: "应用正在退出，不再受理新修改。", Snapshot: snapshot}, Snapshot: snapshot}
+		return Reconciliation{State: "decided", Result: &SubmitResult{Outcome: "exiting", Message: msgExiting, Snapshot: snapshot}, Snapshot: snapshot}
 	}
 	if previous := s.decidedLocked(in); previous != nil {
 		return Reconciliation{State: "decided", Result: previous, Snapshot: snapshot}
 	}
 	if previous, ok := s.submissions[in.RequestID]; ok && !sameSubmission(previous, in) {
-		return Reconciliation{State: "decided", Result: &SubmitResult{Outcome: "conflict", Message: "请求标识已用于另一项修改。", Snapshot: snapshot}, Snapshot: snapshot}
+		return Reconciliation{State: "decided", Result: &SubmitResult{Outcome: "conflict", Message: msgRequestIDReused, Snapshot: snapshot}, Snapshot: snapshot}
 	}
 	if request := s.findRequestLocked(in.RequestID); request != nil {
 		if !in.matchesRecord(request.PendingRecord) {
-			return Reconciliation{State: "decided", Result: &SubmitResult{Outcome: "conflict", Message: "请求标识已用于另一项修改。", Snapshot: snapshot}, Snapshot: snapshot}
+			return Reconciliation{State: "decided", Result: &SubmitResult{Outcome: "conflict", Message: msgRequestIDReused, Snapshot: snapshot}, Snapshot: snapshot}
 		}
 		return Reconciliation{State: "decided", Result: &SubmitResult{Outcome: "existing", Request: clone(request), Snapshot: snapshot}, Snapshot: snapshot}
 	}
 	if pending := s.admitting; pending != nil && pending.input.RequestID == in.RequestID {
 		if !sameSubmission(pending.input, in) {
-			return Reconciliation{State: "decided", Result: &SubmitResult{Outcome: "conflict", Message: "请求标识已用于另一项修改。", Snapshot: snapshot}, Snapshot: snapshot}
+			return Reconciliation{State: "decided", Result: &SubmitResult{Outcome: "conflict", Message: msgRequestIDReused, Snapshot: snapshot}, Snapshot: snapshot}
 		}
 		return Reconciliation{State: "pending", Snapshot: snapshot}
 	}

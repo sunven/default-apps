@@ -24,6 +24,42 @@ import (
 
 type Adapter struct{}
 
+// Native replies are one JSON object with an optional error string. The shared
+// decoder keeps the C boundary's error contract in one place.
+type responseHead struct {
+	Error string `json:"error"`
+}
+
+func (r responseHead) nativeError() string { return r.Error }
+
+type nativeResponse interface{ nativeError() string }
+
+func decodeNative[T nativeResponse](data *C.char) (T, error) {
+	var response T
+	if err := json.Unmarshal([]byte(C.GoString(data)), &response); err != nil {
+		return response, err
+	}
+	if message := response.nativeError(); message != "" {
+		return response, errors.New(message)
+	}
+	return response, nil
+}
+
+type bundleResponse struct {
+	discovery.Bundle
+	responseHead
+}
+
+type resolveResponse struct {
+	Types []catalog.ResolvedType `json:"types"`
+	responseHead
+}
+
+type fileResponse struct {
+	Type catalog.ResolvedType `json:"type"`
+	responseHead
+}
+
 // ReadApplicationCopy reads current copy metadata without returning declarations.
 // A readable location with damaged metadata returns a copy with MetadataError.
 func (Adapter) ReadApplicationCopy(ctx context.Context, path string) (association.AppCopy, error) {
@@ -51,17 +87,8 @@ func readApplication(ctx context.Context, path string, declarations bool) (disco
 		return discovery.Bundle{}, errors.New("无法读取应用声明")
 	}
 	defer C.free(unsafe.Pointer(data))
-	var response struct {
-		discovery.Bundle
-		Error string `json:"error"`
-	}
-	if err := json.Unmarshal([]byte(C.GoString(data)), &response); err != nil {
-		return discovery.Bundle{}, err
-	}
-	if response.Error != "" {
-		return response.Bundle, errors.New(response.Error)
-	}
-	return response.Bundle, nil
+	response, err := decodeNative[bundleResponse](data)
+	return response.Bundle, err
 }
 func (Adapter) ResolveExtension(ctx context.Context, value string) ([]catalog.ResolvedType, error) {
 	return resolveType(ctx, "extension", value)
@@ -84,17 +111,8 @@ func resolveType(ctx context.Context, kind, value string) ([]catalog.ResolvedTyp
 		return nil, errors.New("无法读取文件类型解析结果")
 	}
 	defer C.free(unsafe.Pointer(data))
-	var response struct {
-		Types []catalog.ResolvedType `json:"types"`
-		Error string                 `json:"error"`
-	}
-	if err := json.Unmarshal([]byte(C.GoString(data)), &response); err != nil {
-		return nil, err
-	}
-	if response.Error != "" {
-		return nil, errors.New(response.Error)
-	}
-	return response.Types, nil
+	response, err := decodeNative[resolveResponse](data)
+	return response.Types, err
 }
 
 func (Adapter) CurrentDefault(ctx context.Context, a association.Association) (*association.AppCopy, error) {
@@ -107,9 +125,9 @@ func (Adapter) CandidateApplications(ctx context.Context, a association.Associat
 }
 
 type queryResponse struct {
-	App   *association.AppCopy  `json:"app"`
-	Apps  []association.AppCopy `json:"apps"`
-	Error string                `json:"error"`
+	App  *association.AppCopy  `json:"app"`
+	Apps []association.AppCopy `json:"apps"`
+	responseHead
 }
 
 func query(ctx context.Context, a association.Association, candidates bool) (queryResponse, error) {
@@ -135,14 +153,7 @@ func query(ctx context.Context, a association.Association, candidates bool) (que
 			return queryResponse{}, errors.New("无法读取原生查询结果")
 		}
 		defer C.free(unsafe.Pointer(data))
-		var response queryResponse
-		if err := json.Unmarshal([]byte(C.GoString(data)), &response); err != nil {
-			return response, err
-		}
-		if response.Error != "" {
-			return response, errors.New(response.Error)
-		}
-		return response, nil
+		return decodeNative[queryResponse](data)
 	})
 }
 
@@ -164,15 +175,6 @@ func (Adapter) IdentifyFile(ctx context.Context, path string) (catalog.ResolvedT
 		return catalog.ResolvedType{}, errors.New("无法读取文件类型")
 	}
 	defer C.free(unsafe.Pointer(data))
-	var response struct {
-		Type  catalog.ResolvedType `json:"type"`
-		Error string               `json:"error"`
-	}
-	if err := json.Unmarshal([]byte(C.GoString(data)), &response); err != nil {
-		return response.Type, err
-	}
-	if response.Error != "" {
-		return response.Type, errors.New(response.Error)
-	}
-	return response.Type, nil
+	response, err := decodeNative[fileResponse](data)
+	return response.Type, err
 }

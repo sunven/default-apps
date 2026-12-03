@@ -25,6 +25,7 @@ import { NotificationHost } from './Notifications'
 import { SoftwareUpdate } from './SoftwareUpdate'
 import { applicationDeclarationSources, associationSourceOptions, type AssociationSourceFilter } from './associationSources'
 import { useAssociationQueries, isTrustworthy } from './useAssociationQueries'
+import { associationID } from './associationQueries'
 import { useAssociationBrowser, type BrowserView as View, type ApplicationFilter } from './useAssociationBrowser'
 import { useAssociationTableWindow } from './useAssociationTableWindow'
 import type { AppCopy, QueryResult } from '../bindings/github.com/sunven/default-apps/internal/association/models'
@@ -123,7 +124,7 @@ function BrowserApp() {
  const toggleVisible=useCallback(()=>tableActions.current.toggleVisible(),[])
  const latestRequests=useMemo(()=>{
   const requests=new Map<string,Request>()
-  for(const request of changes.state?.requests??[])requests.set(`${request.association.kind}:${request.association.key}`,request)
+  for(const request of changes.state?.requests??[])requests.set(associationID(request.association),request)
   return requests
  },[changes.state?.requests])
  const submitBlocked=changes.blocked||batch.submissionBlocked
@@ -137,7 +138,7 @@ function BrowserApp() {
   checked:!!activeSelection?.has(entry.id),selectionDisabled:!batch.can.select||!entry.resolved||entry.association.kind!=='file',
   targetApp:selectedApp?.app,
   canSubmit:!!entry.resolved&&!!selectedApp&&!selectedApp.app.metadataError&&!selectedApp.unavailable&&!submitBlocked&&!!changes.state?.writableKinds?.includes(entry.association.kind)&&isTrustworthy(observations[entry.id]?.default),
-  request:latestRequests.get(`${entry.association.kind}:${entry.association.key}`),
+  request:latestRequests.get(associationID(entry.association)),
  })),[visibleEntries,selectedApp,browsedSelected?.id,observations,rowErrors,activeSelection,batch.can.select,submitBlocked,changes.state?.writableKinds,latestRequests])
  type AssociationRow=(typeof tableRows)[number]
  const tableColumns=useMemo<TableColumn<AssociationRow>[]>(()=>[

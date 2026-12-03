@@ -44,8 +44,8 @@ func (p requiredChecksum) checkPublicRelease(ctx context.Context, req updater.Ch
 	if semver.Compare(tag, "v"+strings.TrimPrefix(req.CurrentVersion, "v")) <= 0 {
 		return nil, nil
 	}
-	if req.Platform != "darwin" || req.Arch != "arm64" {
-		return nil, errors.New("本轮更新仅支持 macOS Apple Silicon。")
+	if !supportedPlatform(req.Platform, req.Arch) {
+		return nil, errors.New(platformUnsupported)
 	}
 	assets := p.webReleases + "/download/" + tag + "/"
 	sums, err := p.publicAsset(ctx, http.MethodGet, assets+"SHA256SUMS")

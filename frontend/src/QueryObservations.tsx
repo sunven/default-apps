@@ -19,22 +19,21 @@ export function useQueryModule(){
  return queries
 }
 
-export function useQueryObservations(associations:Association[],intent:'background'|'panel'|'selected'='panel',enabled=true){
+export function useQueryObservations(associations:Association[],intent:'background'|'panel'|'selected'='panel'){
  const queries=useQueryModule()
  const state=useSyncExternalStore(queries.subscribe,queries.getSnapshot)
- const key=JSON.stringify(associations.map(associationID))
+ const key=useMemo(()=>JSON.stringify(associations.map(associationID)),[associations])
  const stable=useMemo(()=>associations,[key])
  const watch=useRef<QueryWatch|null>(null)
  const [settledKey,setSettledKey]=useState<string|null>(null)
  useEffect(()=>{
   setSettledKey(null)
-  if(!enabled)return
   const current=queries.watch(stable,intent);watch.current=current
   let active=true
   void current.ready.then(()=>{if(active)setSettledKey(key)})
   return()=>{active=false;current.close();if(watch.current===current)watch.current=null}
- },[queries,stable,key,intent,enabled])
+ },[queries,stable,key,intent])
  const refresh=useCallback(()=>watch.current?.refresh()??Promise.resolve(),[])
- const settled=enabled&&settledKey===key
- return {...state,settled,refresh,refreshing:enabled&&(!settled||stable.some(a=>state.pending[associationID(a)]))}
+ const settled=settledKey===key
+ return {...state,settled,refresh,refreshing:!settled||stable.some(a=>state.pending[associationID(a)])}
 }

@@ -68,17 +68,17 @@ func (p recordPair) validate() error {
 	if b == nil {
 		return nil
 	}
-	if b.ID == "" || b.Target.Path == "" || len(b.Items) == 0 || len(b.Commands) == 0 || !slices.Contains([]string{"running", "waiting", "paused", "stopped", "completed", "recovered"}, b.State) {
+	if b.ID == "" || b.Target.Path == "" || len(b.Items) == 0 || len(b.Commands) == 0 || !slices.Contains([]string{batchRunning, batchWaiting, batchPaused, batchStopped, batchCompleted, batchRecovered}, b.State) {
 		return fmt.Errorf("批次记录缺少身份或状态，已保留原文件。")
 	}
 	seen := map[association.Association]bool{}
 	for _, item := range b.Items {
 		a := item.Selection.Association
-		if a.Kind != "file" || a.Key == "" || seen[a] || !slices.Contains([]string{"queued", "waiting", "unknown", "confirmed", "unchanged", "failed", "changed", "unavailable"}, item.Status) {
+		if a.Kind != "file" || a.Key == "" || seen[a] || !slices.Contains([]string{itemQueued, itemWaiting, itemUnknown, itemConfirmed, itemUnchanged, itemFailed, itemChanged, itemUnavailable}, item.Status) {
 			return fmt.Errorf("批次项目身份或结果无效，已保留原文件。")
 		}
 		seen[a] = true
-		if item.Status == "waiting" && (item.RequestID == "" || p.pending == nil || p.pending.RequestID != item.RequestID || p.pending.Association != a || p.pending.Target.Path != b.Target.Path) {
+		if item.Status == itemWaiting && (item.RequestID == "" || p.pending == nil || p.pending.RequestID != item.RequestID || p.pending.Association != a || p.pending.Target.Path != b.Target.Path) {
 			return fmt.Errorf("批次与未定请求记录不一致，已保留原文件。")
 		}
 	}
@@ -107,20 +107,20 @@ func (r changeRecords) load() (recoveredRecords, error) {
 	}
 	out := recoveredRecords{batch: pair.batch}
 	if pair.pending != nil {
-		pair.pending.Phase = "recovered"
-		out.request = &Request{PendingRecord: *pair.pending, Readback: Readback{State: "unknown"}}
+		pair.pending.Phase = phaseRecovered
+		out.request = &Request{PendingRecord: *pair.pending, Readback: Readback{State: readbackUnknown}}
 		if pairedItem(pair.batch, pair.pending) != nil {
 			out.request.BatchID = pair.batch.ID
 		}
 	}
 	if b := out.batch; b != nil {
 		for i := range b.Items {
-			if b.Items[i].Status == "waiting" {
-				b.Items[i].Status, b.Items[i].Message = "unknown", unknownRequestMessage
+			if b.Items[i].Status == itemWaiting {
+				b.Items[i].Status, b.Items[i].Message = itemUnknown, unknownRequestMessage
 			}
 		}
-		if b.State != "completed" {
-			b.State = "recovered"
+		if b.State != batchCompleted {
+			b.State = batchRecovered
 		}
 	}
 	return out, nil
@@ -163,10 +163,10 @@ func (r changeRecords) admit(req Request, batch *Batch, evidence recordEvidence)
 	if req.BatchID != "" {
 		admitted = clone(batch)
 		item := pairedItem(admitted, &req.PendingRecord)
-		if item == nil || admitted.ID != req.BatchID || item.Status != "queued" {
+		if item == nil || admitted.ID != req.BatchID || item.Status != itemQueued {
 			return nil, fmt.Errorf("批次与待受理请求不一致。")
 		}
-		item.Status, admitted.State = "waiting", "waiting"
+		item.Status, admitted.State = itemWaiting, batchWaiting
 		admitted.Revision++
 	}
 	err := r.update(func(pair *recordPair) error {
@@ -177,10 +177,10 @@ func (r changeRecords) admit(req Request, batch *Batch, evidence recordEvidence)
 			// A single request can replace uncertainty from a recovered batch.
 			// Materialize its recovery projection in the same write, otherwise
 			// the old waiting item would point at the new Pending identity.
-			if item := pairedItem(pair.batch, old); admitted == nil && item != nil && item.Status == "waiting" {
-				item.Status, item.Message = "unknown", unknownRequestMessage
-				if pair.batch.State == "waiting" {
-					pair.batch.State = "recovered"
+			if item := pairedItem(pair.batch, old); admitted == nil && item != nil && item.Status == itemWaiting {
+				item.Status, item.Message = itemUnknown, unknownRequestMessage
+				if pair.batch.State == batchWaiting {
+					pair.batch.State = batchRecovered
 				}
 			}
 		}
@@ -194,7 +194,7 @@ func (r changeRecords) admit(req Request, batch *Batch, evidence recordEvidence)
 }
 
 func (r changeRecords) settle(req *Request, batch *Batch) (*Batch, error) {
-	if req == nil || req.Phase != "resolved" || !req.Completion.Known || req.Readback.State != "valid" {
+	if req == nil || req.Phase != phaseResolved || !req.Completion.Known || req.Readback.State != readbackValid {
 		return nil, nil
 	}
 	settled := settledBatch(req, batch)
@@ -231,15 +231,15 @@ func settledBatch(req *Request, batch *Batch) *Batch {
 	if item == nil {
 		return nil
 	}
-	item.Status, item.Message = "failed", "系统已返回，但实际默认与目标副本不同。"
+	item.Status, item.Message = itemFailed, "系统已返回，但实际默认与目标副本不同。"
 	if req.Confirmed {
-		item.Status, item.Message = "confirmed", "系统完成且回读匹配目标副本。"
+		item.Status, item.Message = itemConfirmed, "系统完成且回读匹配目标副本。"
 	} else if req.Completion.Error != nil {
 		item.Message = req.Completion.Error.Description
 	}
 	item.Observed = clone(req.Readback.Observation.App)
-	if b.State == "waiting" {
-		b.State = "running"
+	if b.State == batchWaiting {
+		b.State = batchRunning
 	}
 	b.Revision++
 	return b
@@ -263,7 +263,7 @@ func (r changeRecords) startBatch(batch *Batch, evidence recordEvidence) error {
 func (r changeRecords) saveProgress(batch *Batch, resolved map[string]bool) error {
 	return r.update(func(pair *recordPair) error {
 		if p := pair.pending; p != nil && resolved[p.RequestID] {
-			if item := pairedItem(batch, p); item != nil && (item.Status == "confirmed" || item.Status == "failed") {
+			if item := pairedItem(batch, p); item != nil && (item.Status == itemConfirmed || item.Status == itemFailed) {
 				pair.pending = nil
 			}
 		}

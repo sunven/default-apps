@@ -88,7 +88,7 @@ func (s *Service) startScanLocked() Snapshot {
 	s.state.Scanning = true
 	s.state.Reparses = nil
 	s.state.Version++
-	s.state.StartedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	s.state.StartedAt = association.Timestamp()
 	result := clone(s.state)
 	reparses := s.reparses
 	s.reparses = nil
@@ -212,7 +212,7 @@ func (s *Service) scan(startedAt string, reparses []reparseRequest) {
 		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
 	})
 	state.Scanning = false
-	state.CompletedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	state.CompletedAt = association.Timestamp()
 	state.DurationMS = time.Since(start).Milliseconds()
 	for _, request := range reparses {
 		state.Reparses = append(state.Reparses, matchReparse(request, state.Entries))

@@ -7,6 +7,7 @@ import type {AppCopy,Association,DefaultObservation,QueryResult} from '../bindin
 import {RespondQuit} from '../bindings/github.com/sunven/default-apps/internal/change/service'
 import {Dialog} from './Dialog'
 import type {Changes} from './Changes'
+import {message} from './errors'
 import {observationFor} from './useAssociationQueries'
 
 type Choice={association:Association;target:AppCopy;observed:DefaultObservation;oldRequestID:string;oldTarget:string}
@@ -38,7 +39,7 @@ export function LifecycleStatus({changes,observations}:{changes:Changes;observat
  const current=recovery?observationFor(changes.state,recovery.record.association,observations):undefined
  const quit=changes.state?.quit
  const resultKnown=!!changes.state&&!changes.state.busy&&!recovery
- const respond=async(exit:boolean)=>{if(!quit?.prompt)return;try{setQuitError('');await RespondQuit(quit.promptID,exit)}catch(error){setQuitError(`退出选择未送达，请重试：${String(error)}`)}}
+ const respond=async(exit:boolean)=>{if(!quit?.prompt)return;try{setQuitError('');await RespondQuit(quit.promptID,exit)}catch(error){setQuitError(`退出选择未送达，请重试：${message(error)}`)}}
  return <>
   {recovery?<section className="recovery-status" aria-label="上次修改与当前观察">
    <HStack gap={2} align="center" className="change-summary"><strong>上次修改结果未知</strong><Text>{recovery.record.association.key}</Text><Button label="重新查询当前默认" variant="secondary" onClick={()=>void changes.retry(recovery.record.association)}/></HStack>

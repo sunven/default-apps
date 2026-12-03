@@ -12,6 +12,14 @@ import (
 
 const bundleID = "io.github.sunven.default-apps"
 
+const (
+	targetOS            = "darwin"
+	targetArch          = "arm64"
+	platformUnsupported = "本轮更新仅支持 macOS Apple Silicon。"
+)
+
+func supportedPlatform(platform, arch string) bool { return platform == targetOS && arch == targetArch }
+
 // installLocation accepts only the current canonical bundle, without elevation.
 func installLocation(executable string) (string, error) {
 	real, err := filepath.EvalSymlinks(executable)

@@ -18,21 +18,11 @@ func (s *Service) RequestQuit() bool {
 		s.mu.Unlock()
 		return true
 	}
-	if s.state.Quit.Restarting {
+	if s.state.Quit.Restarting || s.state.Quit.Prompt {
 		s.mu.Unlock()
 		return false
 	}
-	if s.state.Quit.Prompt {
-		s.mu.Unlock()
-		return false
-	}
-	if !s.state.Busy && s.admitting == nil && s.state.Recovery == nil && !s.batchBlocksLocked() {
-		s.state.Quit.Exiting = true
-		s.state.Version++
-		s.mu.Unlock()
-		return true
-	}
-	if !s.state.Quit.Prompt {
+	if s.state.Busy || s.admitting != nil || s.state.Recovery != nil || s.batchBlocksLocked() {
 		s.state.Quit.Prompt = true
 		s.state.Quit.PromptID++
 		v := s.changedLocked()
@@ -40,8 +30,10 @@ func (s *Service) RequestQuit() bool {
 		go s.publish(v)
 		return false
 	}
+	s.state.Quit.Exiting = true
+	s.state.Version++
 	s.mu.Unlock()
-	return false
+	return true
 }
 
 // RespondQuit accepts only the currently displayed prompt. Closing or Escape is

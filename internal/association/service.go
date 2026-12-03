@@ -9,6 +9,10 @@ import (
 	"time"
 )
 
+// Timestamp is the observation time format every snapshot producer shares; the
+// UI parses these strings.
+func Timestamp() string { return time.Now().UTC().Format(time.RFC3339Nano) }
+
 type Association struct {
 	Kind string `json:"kind"`
 	Key  string `json:"key"`
@@ -112,7 +116,7 @@ func (s *Service) Query(ctx context.Context, a Association) (QueryResult, error)
 	result := entry.result
 	result.Version = issued
 	if currentErr == nil {
-		result.Default = DefaultObservation{Known: true, App: copyApp(current), ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+		result.Default = DefaultObservation{Known: true, App: copyApp(current), ObservedAt: Timestamp()}
 	} else {
 		result.Default.Error = &QueryError{Message: currentErr.Error()}
 		result.Default.Stale = result.Default.Known
@@ -121,7 +125,7 @@ func (s *Service) Query(ctx context.Context, a Association) (QueryResult, error)
 		if candidates == nil {
 			candidates = []AppCopy{}
 		}
-		result.Candidates = CandidateObservation{Known: true, Apps: uniqueCopies(candidates), ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+		result.Candidates = CandidateObservation{Known: true, Apps: uniqueCopies(candidates), ObservedAt: Timestamp()}
 	} else {
 		result.Candidates.Error = &QueryError{Message: candidatesErr.Error()}
 		result.Candidates.Stale = result.Candidates.Known

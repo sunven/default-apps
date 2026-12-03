@@ -7,7 +7,6 @@ import (
 	"slices"
 
 	"github.com/sunven/default-apps/internal/association"
-	"github.com/sunven/default-apps/internal/catalog"
 )
 
 type BatchSelection struct {
@@ -59,7 +58,7 @@ type BatchResult struct {
 
 func (s *Service) batchBlocksLocked() bool {
 	b := s.state.Batch
-	return b != nil && (b.State == "running" || b.State == "waiting" || b.State == "paused")
+	return b != nil && (b.State == batchRunning || b.State == batchWaiting || b.State == batchPaused)
 }
 
 func unfinishedBatch(b *Batch) bool {
@@ -67,7 +66,7 @@ func unfinishedBatch(b *Batch) bool {
 		return false
 	}
 	for _, item := range b.Items {
-		if item.Status == "queued" || item.Status == "waiting" || item.Status == "unknown" {
+		if item.Status == itemQueued || item.Status == itemWaiting || item.Status == itemUnknown {
 			return true
 		}
 	}
@@ -135,9 +134,8 @@ func (s *Service) PrepareBatch(ctx context.Context, selections []BatchSelection,
 				return BatchPreview{}, fmt.Errorf("继续或重试只能选择原批次中尚待处理的项目。")
 			}
 		}
-		item := BatchItem{Selection: selected, Status: "unavailable"}
-		entries, resolveErr := s.catalog.Resolve(ctx, []catalog.Input{{Kind: "identifier", Value: a.Key}})
-		resolved := slices.ContainsFunc(entries, func(e catalog.Entry) bool { return e.Resolved && e.Association == a })
+		item := BatchItem{Selection: selected, Status: itemUnavailable}
+		resolved, resolveErr := s.associationResolved(ctx, a)
 		if resolveErr != nil || !resolved {
 			item.Message = "类型暂时无法解析，本次不执行。"
 		} else {
@@ -147,9 +145,9 @@ func (s *Service) PrepareBatch(ctx context.Context, selections []BatchSelection,
 			} else {
 				item.Observed = clone(q.Default.App)
 				item.Expected = ExpectedDefault{Known: true, Path: appPath(q.Default.App)}
-				item.Status = "queued"
+				item.Status = itemQueued
 				if item.Expected.Path == target.Path {
-					item.Status, item.Message = "unchanged", "已是目标应用，无需修改。"
+					item.Status, item.Message = itemUnchanged, "已是目标应用，无需修改。"
 				}
 			}
 		}
@@ -201,11 +199,11 @@ func (s *Service) StartBatch(previewID, replaceBatchID, recoveryRequestID string
 	if p.ReplaceBatchID != "" && replaceBatchID != p.ReplaceBatchID {
 		return s.batchResult("replace_required", "请先确认放弃旧批次的后续设置。")
 	}
-	if !slices.ContainsFunc(p.Items, func(i BatchItem) bool { return i.Status == "queued" }) {
+	if !slices.ContainsFunc(p.Items, func(i BatchItem) bool { return i.Status == itemQueued }) {
 		return s.batchResult("empty", "没有需要执行的项目。")
 	}
 	s.mu.Lock()
-	if s.state.Busy || s.admitting != nil || s.state.Quit.Exiting || s.state.Quit.Restarting || s.state.Quit.Prompt || (s.batchBlocksLocked() && base.State != "paused") {
+	if s.state.Busy || s.admitting != nil || s.state.Quit.Exiting || s.state.Quit.Restarting || s.state.Quit.Prompt || (s.batchBlocksLocked() && base.State != batchPaused) {
 		s.mu.Unlock()
 		return s.batchResult("busy", "请先结束当前修改或停止后续设置。")
 	}
@@ -216,22 +214,22 @@ func (s *Service) StartBatch(previewID, replaceBatchID, recoveryRequestID string
 	// Reserve admission while the initial batch document is being saved.
 	s.state.Busy = true
 	s.mu.Unlock()
-	b := &Batch{ID: rand.Text(), Revision: 1, Target: p.Target, Items: clone(p.Items), State: "running", CreatedAt: now(), Commands: []string{p.ID}}
+	b := &Batch{ID: rand.Text(), Revision: 1, Target: p.Target, Items: clone(p.Items), State: batchRunning, CreatedAt: now(), Commands: []string{p.ID}}
 	if p.ResumeBatchID != "" {
 		b = clone(base)
-		b.State, b.Error = "running", ""
+		b.State, b.Error = batchRunning, ""
 		b.Revision++
 		b.Commands = append(b.Commands, p.ID)
 		for _, item := range p.Items {
 			previous := batchItem(b, item.Selection.Association)
 			item.Attempts = previous.Attempts
-			item.PreviousUnknown = previous.PreviousUnknown || previous.Status == "unknown"
+			item.PreviousUnknown = previous.PreviousUnknown || previous.Status == itemUnknown
 			*previous = item
 		}
 	}
 	b.RunItems = nil
 	for _, item := range p.Items {
-		if item.Status == "queued" {
+		if item.Status == itemQueued {
 			b.RunItems = append(b.RunItems, item.Selection.Association.Key)
 		}
 	}
@@ -239,7 +237,7 @@ func (s *Service) StartBatch(previewID, replaceBatchID, recoveryRequestID string
 	s.mu.Lock()
 	s.state.Busy = false
 	if err != nil {
-		b.State, b.Error = "paused", "保存批次失败，尚未开始后续设置："+err.Error()
+		b.State, b.Error = batchPaused, "保存批次失败，尚未开始后续设置："+err.Error()
 	}
 	s.state.Batch = b
 	s.batchRecoveryID = recoveryRequestID
@@ -282,7 +280,7 @@ func (s *Service) StopBatch(batchID string) BatchResult {
 		s.mu.Unlock()
 		return s.batchResult("changed", "最近批次已变化。")
 	}
-	b.State, b.Error = "stopped", ""
+	b.State, b.Error = batchStopped, ""
 	b.Revision++
 	// Stop takes effect in memory even if writing its durable record fails.
 	s.state.Batch = b
@@ -290,7 +288,7 @@ func (s *Service) StopBatch(batchID string) BatchResult {
 	err := s.records.saveProgress(b, s.resolvedRequestIDs())
 	s.mu.Lock()
 	if err != nil {
-		s.state.Batch.State = "paused"
+		s.state.Batch.State = batchPaused
 		s.state.Batch.Error = "后续设置已停止，但保存进度失败：" + err.Error()
 	}
 	v := s.changedLocked()
@@ -310,22 +308,22 @@ func (s *Service) advanceBatch() {
 	for {
 		s.mu.Lock()
 		b := s.state.Batch
-		if b == nil || b.State != "running" || s.state.Busy || s.state.Quit.Exiting || s.state.Quit.Restarting || s.state.Quit.Prompt {
+		if b == nil || b.State != batchRunning || s.state.Busy || s.state.Quit.Exiting || s.state.Quit.Restarting || s.state.Quit.Prompt {
 			s.mu.Unlock()
 			return
 		}
 		index := -1
 		for _, key := range b.RunItems {
-			index = slices.IndexFunc(b.Items, func(i BatchItem) bool { return i.Status == "queued" && i.Selection.Association.Key == key })
+			index = slices.IndexFunc(b.Items, func(i BatchItem) bool { return i.Status == itemQueued && i.Selection.Association.Key == key })
 			if index >= 0 {
 				break
 			}
 		}
 		if index < 0 {
 			b = clone(b)
-			b.State = "completed"
+			b.State = batchCompleted
 			if unfinishedBatch(b) {
-				b.State = "stopped"
+				b.State = batchStopped
 			}
 			b.Revision++
 			s.mu.Unlock()
@@ -353,20 +351,20 @@ func (s *Service) advanceBatch() {
 		}
 		switch result.Outcome {
 		case "no_change":
-			current.Status = "unchanged"
+			current.Status = itemUnchanged
 		case "changed":
-			current.Status = "changed"
+			current.Status = itemChanged
 		case "target_unavailable", "recovery_query_required", "recovery_ack_required", "busy":
-			current.Status, b.State, b.Error = "queued", "paused", result.Message
+			current.Status, b.State, b.Error = itemQueued, batchPaused, result.Message
 		case "storage_error":
 			// A rename may have committed the pending record even on error.
 			// Never overwrite that evidence with a fresh queued batch document.
-			current.Status, b.State, b.Error = "unknown", "paused", result.Message
+			current.Status, b.State, b.Error = itemUnknown, batchPaused, result.Message
 		case "exiting":
 			s.mu.Unlock()
 			return
 		default:
-			current.Status = "failed"
+			current.Status = itemFailed
 		}
 		b.Revision++
 		s.mu.Unlock()
@@ -378,7 +376,7 @@ func (s *Service) advanceBatch() {
 			s.publish(v)
 			return
 		}
-		if s.commitBatchProgress(b) && b.State == "running" {
+		if s.commitBatchProgress(b) && b.State == batchRunning {
 			s.kickBatch()
 		}
 		return

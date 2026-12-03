@@ -2,6 +2,7 @@ import type {AppCopy,Association} from '../bindings/github.com/sunven/default-ap
 import type {Entry} from '../bindings/github.com/sunven/default-apps/internal/catalog/models'
 import type {BatchPreview,BatchResult,BatchSelection,Snapshot} from '../bindings/github.com/sunven/default-apps/internal/change/models'
 import type {IdentifiedFile,Result} from '../bindings/github.com/sunven/default-apps/internal/manual/models'
+import {associationID} from './associationQueries'
 import {message} from './errors'
 
 export type BatchAdapter={
@@ -46,7 +47,10 @@ type Attempt={id:string;flow:Flow|null}
 const activityLabels:Record<Activity,string>={identifying:'正在识别',saving:'正在保存手动关联',picking:'正在选择应用',preparing:'正在检查当前默认并准备预览',starting:'正在受理',reconciling:'正在核对原批量设置',stopping:'正在停止后续设置'}
 const selectionOf=(entry:Entry):BatchSelection=>({association:{...entry.association},name:entry.name||entry.association.key,extensions:[...(entry.extensions??[])]})
 const eligible=(entry:Entry)=>entry.resolved&&entry.association.kind==='file'
-const problem=(status:string)=>['failed','changed','unavailable','unknown'].includes(status)
+export const problem=(status:string)=>['failed','changed','unavailable','unknown'].includes(status)
+export const unfinishedItem=(status:string)=>status==='queued'||status==='waiting'||status==='unknown'
+export const batchActive=(state?:string)=>state==='running'||state==='waiting'||state==='paused'
+export const batchExecuting=(state?:string)=>state==='running'||state==='waiting'
 const emptySelection:ReadonlyMap<string,BatchSelection>=new Map()
 function fileDraft(files:readonly FileChoice[]=[],excluded:ReadonlySet<string>=new Set(),saved:Readonly<Record<string,string>>={}):FileDraft{
  const groups=new Map<string,{entry:Entry;files:FileChoice[]}>()
@@ -84,7 +88,7 @@ export class BatchWorkflow {
   const {state,sending,pending}=this.context,activity=this.operation?.kind??null
   const busy=!state||state.busy||sending||pending
   const quitting=!!(state?.quit?.prompt||state?.quit?.exiting||state?.quit?.restarting)
-  const executing=['running','waiting'].includes(state?.batch?.state??'')
+  const executing=batchExecuting(state?.batch?.state)
   const blocked=!!this.attempt||!!activity
   const review=this.active&&!busy&&!quitting&&!executing&&!blocked
   const close=this.active&&!this.attempt&&activity!=='stopping'
@@ -103,7 +107,7 @@ export class BatchWorkflow {
     prepareApplication:review&&this.panel.kind==='application'&&!!state?.writableKinds?.includes('file'),
     returnToFiles:close&&flow?.source==='files',changeApp:close&&this.panel.kind==='preview'&&flow?.source!=='application',
     start:review&&this.panel.kind==='preview'&&!!this.panel.preview.items?.some(item=>item.status==='queued'),
-    stop:this.active&&!blocked&&['running','waiting','paused'].includes(state?.batch?.state??''),
+    stop:this.active&&!blocked&&batchActive(state?.batch?.state),
     reconcile:this.active&&!!this.attempt&&!activity,
    },
   } as const
@@ -183,7 +187,7 @@ export class BatchWorkflow {
  private dropReason(otherDialog:boolean){
   const {state,sending,pending}=this.context
   if(!this.active||!state)return '正在读取设置状态，请稍后再拖入。'
-  if(state.busy||sending||pending||this.attempt||['running','waiting'].includes(state.batch?.state??''))return '请先处理当前设置，再拖入文件；本次文件未加入队列。'
+  if(state.busy||sending||pending||this.attempt||batchExecuting(state.batch?.state))return '请先处理当前设置，再拖入文件；本次文件未加入队列。'
   if(state.quit?.prompt||state.quit?.exiting||state.quit?.restarting)return '请先处理当前退出或重启操作。'
   if(this.operation)return `${activityLabels[this.operation.kind]}，请完成后再拖入文件。`
   if(!['closed','files'].includes(this.panel.kind)||otherDialog)return '请先关闭当前面板，或返回识别清单后再拖入文件。'
@@ -275,7 +279,7 @@ export class BatchWorkflow {
   if(attempt.flow?.source==='selection'||attempt.flow?.source==='application'){
    const path=attempt.flow.source==='application'?attempt.flow.app.path:''
    const selected=new Map(this.selection(path))
-   for(const item of attempt.flow.items)selected.delete(`${item.association.kind}:${item.association.key}`)
+   for(const item of attempt.flow.items)selected.delete(associationID(item.association))
    this.setSelection(path,selected)
   }
   this.navigate({kind:'results'})

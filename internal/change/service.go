@@ -4,12 +4,17 @@ package change
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sync"
-	"time"
 
 	"github.com/sunven/default-apps/internal/association"
 	"github.com/sunven/default-apps/internal/catalog"
 	"github.com/sunven/default-apps/internal/config"
+)
+
+const (
+	msgRequestIDReused = "请求标识已用于另一项修改。"
+	msgExiting         = "应用正在退出，不再受理新修改。"
 )
 
 type ExpectedDefault struct {
@@ -132,7 +137,7 @@ type Service struct {
 func NewService(c *catalog.Service, q *association.Service, r ApplicationReader, store config.Repository, d Dispatcher, options Options) *Service {
 	return &Service{catalog: c, queries: q, reader: r, records: changeRecords{store: store}, dispatcher: d, options: options, state: Snapshot{Requests: []Request{}, Observations: []association.QueryResult{}, WritableKinds: append([]string{}, options.WritableKinds...)}, submissions: map[string]Submission{}}
 }
-func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
+func now() string { return association.Timestamp() }
 func clone[T any](v T) T {
 	data, _ := json.Marshal(v)
 	var out T
@@ -259,7 +264,7 @@ func (s *Service) submit(ctx context.Context, in Submission, batchID string) Sub
 			return s.rejectLocked("batch_stopped", "批次已停止，不再提交下一项。")
 		}
 		if s.state.Quit.Exiting {
-			return s.rejectLocked("exiting", "应用正在退出，不再受理新修改。")
+			return s.rejectLocked("exiting", msgExiting)
 		}
 		if s.state.Quit.Restarting || (s.state.Quit.Prompt && s.state.Quit.Intent == "update") {
 			return s.rejectLocked("busy", "正在确认重启安装，暂不受理新修改。")
@@ -272,7 +277,7 @@ func (s *Service) submit(ctx context.Context, in Submission, batchID string) Sub
 			if sameSubmission(previous, in) {
 				return s.existingLocked(s.findRequestLocked(in.RequestID))
 			}
-			return s.rejectLocked("conflict", "请求标识已用于另一项修改。")
+			return s.rejectLocked("conflict", msgRequestIDReused)
 		}
 		// Recovered IDs remain queryable but can never become a new native request,
 		// including after a later explicit request replaces their durable record.
@@ -284,7 +289,7 @@ func (s *Service) submit(ctx context.Context, in Submission, batchID string) Sub
 		}
 		if pending := s.admitting; pending != nil && pending.input.RequestID == in.RequestID {
 			if !sameSubmission(pending.input, in) {
-				return s.rejectLocked("conflict", "请求标识已用于另一项修改。")
+				return s.rejectLocked("conflict", msgRequestIDReused)
 			}
 			s.mu.Unlock()
 			select {
@@ -343,19 +348,10 @@ func (s *Service) submit(ctx context.Context, in Submission, batchID string) Sub
 	if !in.Expected.Known {
 		return fail("preflight_error", "请先查询当前默认，再明确选择应用副本。", nil)
 	}
-	kind := "identifier"
-	if in.Association.Kind == "scheme" {
-		kind = "scheme"
-	} else if in.Association.Kind != "file" {
+	if in.Association.Kind != "file" && in.Association.Kind != "scheme" {
 		return fail("invalid", "关联种类无效。", nil)
 	}
-	entries, resolveErr := s.catalog.Resolve(ctx, []catalog.Input{{Kind: kind, Value: in.Association.Key}})
-	resolved := false
-	for _, entry := range entries {
-		if entry.Resolved && entry.Association == in.Association {
-			resolved = true
-		}
-	}
+	resolved, resolveErr := s.associationResolved(ctx, in.Association)
 	if resolveErr != nil || !resolved {
 		return fail("invalid", "关联尚未解析，不能修改默认应用。", nil)
 	}
@@ -391,7 +387,7 @@ func (s *Service) submit(ctx context.Context, in Submission, batchID string) Sub
 	if !app.Usable() || app.Path != in.TargetPath {
 		return fail("target_unavailable", "目标应用副本不可用。", nil)
 	}
-	req := Request{PendingRecord: PendingRecord{RequestID: in.RequestID, Association: in.Association, Target: app, Preflight: fresh.Default, Phase: "accepted", AcceptedAt: now()}, BatchID: batchID, Readback: Readback{State: "pending"}}
+	req := Request{PendingRecord: PendingRecord{RequestID: in.RequestID, Association: in.Association, Target: app, Preflight: fresh.Default, Phase: phaseAccepted, AcceptedAt: now()}, BatchID: batchID, Readback: Readback{State: readbackPending}}
 	if err := ctx.Err(); err != nil {
 		return fail("interrupted", err.Error(), nil)
 	}
@@ -400,7 +396,7 @@ func (s *Service) submit(ctx context.Context, in Submission, batchID string) Sub
 	recoveryReady := s.state.Recovery == nil || s.state.Recovery.Ready
 	s.mu.Unlock()
 	if exiting {
-		return fail("exiting", "应用正在退出，不再受理新修改。", nil)
+		return fail("exiting", msgExiting, nil)
 	}
 	if !recoveryReady {
 		return fail("recovery_query_required", "上次修改关联的当前查询已失败，请重新查询后再明确提交。", nil)
@@ -445,6 +441,18 @@ func (s *Service) writable(kind string) bool {
 	return false
 }
 
+// associationResolved reports whether the association still resolves to a
+// catalog entry with the same identity. Admission for single changes and batch
+// items must agree on this precondition.
+func (s *Service) associationResolved(ctx context.Context, a association.Association) (bool, error) {
+	kind := "identifier"
+	if a.Kind == "scheme" {
+		kind = "scheme"
+	}
+	entries, err := s.catalog.Resolve(ctx, []catalog.Input{{Kind: kind, Value: a.Key}})
+	return slices.ContainsFunc(entries, func(entry catalog.Entry) bool { return entry.Resolved && entry.Association == a }), err
+}
+
 // Requery is read-only; it never dispatches or replays a setter.
 func (s *Service) Requery(ctx context.Context, a association.Association) (Snapshot, error) {
 	_, err := s.Query(ctx, a)
@@ -465,7 +473,7 @@ func (s *Service) submitted(id string) {
 		return
 	}
 	r.SubmittedAt = now()
-	r.Phase = "submitted"
+	r.Phase = phaseSubmitted
 	v := s.changedLocked()
 	s.mu.Unlock()
 	s.publish(v)
@@ -478,7 +486,7 @@ func (s *Service) completed(id string, nativeErr *NativeError) {
 		return
 	}
 	r.Completion = Completion{Known: true, Error: clone(nativeErr), CompletedAt: now()}
-	r.Phase = "completed"
+	r.Phase = phaseCompleted
 	v := s.changedLocked()
 	s.mu.Unlock()
 	s.publish(v)
@@ -487,7 +495,7 @@ func (s *Service) completed(id string, nativeErr *NativeError) {
 func (s *Service) finishReadback(id string) {
 	s.mu.Lock()
 	r := s.findRequestLocked(id)
-	if s.state.Quit.Exiting || r == nil || s.state.ActiveRequestID != id || r.Phase == "resolved" {
+	if s.state.Quit.Exiting || r == nil || s.state.ActiveRequestID != id || r.Phase == phaseResolved {
 		s.mu.Unlock()
 		return
 	}
@@ -526,7 +534,7 @@ func (s *Service) Query(ctx context.Context, a association.Association) (associa
 		return association.QueryResult{}, context.Canceled
 	}
 	settleID := ""
-	if r := s.findRequestLocked(s.state.ActiveRequestID); r != nil && r.Association == a && r.Completion.Known && r.Phase != "resolved" {
+	if r := s.findRequestLocked(s.state.ActiveRequestID); r != nil && r.Association == a && r.Completion.Known && r.Phase != phaseResolved {
 		settleID = r.RequestID
 	}
 	s.mu.Unlock()
@@ -550,13 +558,13 @@ func (s *Service) Query(ctx context.Context, a association.Association) (associa
 	stateChanged := s.state.Recovery != nil && s.state.Recovery.Record.Association == result.Association
 	s.observeRecoveryLocked(result)
 	clearID := ""
-	if r := s.findRequestLocked(settleID); r != nil && s.state.ActiveRequestID == settleID && r.Phase != "resolved" {
+	if r := s.findRequestLocked(settleID); r != nil && s.state.ActiveRequestID == settleID && r.Phase != phaseResolved {
 		stateChanged = true
-		r.Readback = Readback{State: "failed", Observation: clone(result.Default)}
+		r.Readback = Readback{State: readbackFailed, Observation: clone(result.Default)}
 		if result.Default.Trustworthy() {
-			r.Readback.State = "valid"
+			r.Readback.State = readbackValid
 			r.Confirmed = r.Completion.Error == nil && appPath(result.Default.App) == r.Target.Path
-			r.Phase = "resolved"
+			r.Phase = phaseResolved
 			clearID = settleID
 		}
 	}

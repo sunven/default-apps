@@ -11,12 +11,13 @@ import {useEffect,useMemo,useState} from 'react'
 import type {AppCopy} from '../bindings/github.com/sunven/default-apps/internal/association/models'
 import type {BatchItem,BatchSelection} from '../bindings/github.com/sunven/default-apps/internal/change/models'
 import type {BatchController} from './useBatchSettings'
-import type {BatchPanel} from './batchWorkflow'
+import {batchActive,problem,unfinishedItem,type BatchPanel} from './batchWorkflow'
+import {associationID} from './associationQueries'
 import {Dialog} from './Dialog'
 import {ApplicationIcon} from './ApplicationIcon'
 import {useQueryObservations} from './QueryObservations'
 
-const keyOf=(item:BatchSelection)=>`${item.association.kind}:${item.association.key}`
+const keyOf=(item:BatchSelection)=>associationID(item.association)
 export const batchItemLabel=(status:string)=>({queued:'未执行',waiting:'结果未定',unknown:'结果未定',confirmed:'已确认修改',unchanged:'已是目标',failed:'失败',changed:'需重新确认',unavailable:'本次不执行'}[status]??status)
 const stateLabel=(state:string)=>({running:'正在设置',waiting:'等待当前项结果',paused:'后续设置已暂停',stopped:'后续设置已停止',completed:'本轮处理结束',recovered:'已恢复最近一批'}[state]??state)
 
@@ -29,11 +30,11 @@ export function BatchBars({controller:c,showSelection,application}:{controller:B
  const count=selected?.size??0
  const b=c.batch,items=b?.items??[]
  const current=items.find(item=>item.status==='waiting')
- const done=items.filter(item=>!['queued','waiting','unknown'].includes(item.status)).length
+ const done=items.filter(item=>!unfinishedItem(item.status)).length
  return <>
   {b?<section className="batch-progress" aria-label="批量设置进度">
    <HStack gap={2} align="center" className="batch-progress-copy"><strong>{stateLabel(b.state)}</strong><Text>已处理 {done} / {items.length} 项 · {b.target.name||b.target.path}</Text>{current?<Text className="batch-current">当前：{current.selection.name||current.selection.association.key}</Text>:null}</HStack>
-   <HStack gap={2} align="center" className="batch-actions"><Button label="查看批次" variant="secondary" isDisabled={!c.can.showResults} onClick={c.showResults}/>{['running','waiting','paused'].includes(b.state)?<Button label="停止后续设置" variant="secondary" isDisabled={!c.can.stop} onClick={()=>void c.stop()}/>:null}</HStack>
+   <HStack gap={2} align="center" className="batch-actions"><Button label="查看批次" variant="secondary" isDisabled={!c.can.showResults} onClick={c.showResults}/>{batchActive(b.state)?<Button label="停止后续设置" variant="secondary" isDisabled={!c.can.stop} onClick={()=>void c.stop()}/>:null}</HStack>
   </section>:null}
   {showSelection&&count>0?<section className="batch-selection-bar" aria-label="已选文件类型"><strong>已选 {count} 个类型</strong>{application?<Tooltip content={application.path} hasHoverIndication={false}><Text>目标：{application.name||application.path}</Text></Tooltip>:<Text>选择一个应用，统一设置默认</Text>}<HStack gap={2} align="center" className="batch-actions"><Button label="查看已选" variant="secondary" isDisabled={!c.can.close} onClick={()=>c.showSelected(application)}/><Button label="清空" variant="secondary" isDisabled={!c.can.select} onClick={()=>c.clearSelection(application?.path)}/><Button label={application?`设为 ${application.name||application.path}…`:'选择应用…'} variant="primary" isDisabled={!c.can.select||!!application?.metadataError} onClick={()=>application?void c.chooseApplication(application):c.choose()}/></HStack></section>:null}
   {c.error&&c.panel.kind==='closed'?<p className="batch-inline-error" role="alert">{c.error}</p>:null}
@@ -132,7 +133,7 @@ export function BatchDialogs({controller:c,apps}:{controller:BatchController;app
  }
  const b=c.batch
  if(panel.kind==='results'&&b){
-  const items=b.items??[],remaining=items.filter(item=>item.status==='queued').length,problems=items.filter(item=>['failed','changed','unavailable','unknown'].includes(item.status)).length
+  const items=b.items??[],remaining=items.filter(item=>item.status==='queued').length,problems=items.filter(item=>problem(item.status)).length
   const counts=items.reduce<Record<string,number>>((result,item)=>{const label=batchItemLabel(item.status);result[label]=(result[label]??0)+1;return result},{})
   const waiting=items.find(item=>item.status==='waiting')
   return <Dialog title="最近一次批量设置" subtitle={stateLabel(b.state)} onClose={c.close}>
@@ -141,7 +142,7 @@ export function BatchDialogs({controller:c,apps}:{controller:BatchController;app
    <ItemTable items={items}/>
    <p className="batch-muted">这里保留的是本批次的处理结果；继续或重试前会重新查询当前默认。</p>
    {b.error?<p className="batch-error" role="alert">{b.error}</p>:null}{c.error?<p className="batch-error" role="alert">{c.error}</p>:null}
-   <HStack gap={2} align="center" className="batch-dialog-actions">{waiting?<Button label="重新查询当前项" variant="secondary" onClick={()=>void c.retryCurrent()}/>:null}{['running','waiting','paused'].includes(b.state)?<Button label="停止后续设置" variant="secondary" isDisabled={!c.can.stop} onClick={()=>void c.stop()}/>:null}{remaining?<Button label={`继续未执行的 ${remaining} 项…`} variant="primary" isDisabled={!c.can.review} onClick={()=>c.resume('remaining')}>继续未执行的 {remaining} 项…</Button>:null}{problems?<Button label={`重新处理 ${problems} 个问题项…`} variant="secondary" isDisabled={!c.can.review} onClick={()=>c.resume('problems')}>重新处理 {problems} 个问题项…</Button>:null}</HStack>
+   <HStack gap={2} align="center" className="batch-dialog-actions">{waiting?<Button label="重新查询当前项" variant="secondary" onClick={()=>void c.retryCurrent()}/>:null}{batchActive(b.state)?<Button label="停止后续设置" variant="secondary" isDisabled={!c.can.stop} onClick={()=>void c.stop()}/>:null}{remaining?<Button label={`继续未执行的 ${remaining} 项…`} variant="primary" isDisabled={!c.can.review} onClick={()=>c.resume('remaining')}>继续未执行的 {remaining} 项…</Button>:null}{problems?<Button label={`重新处理 ${problems} 个问题项…`} variant="secondary" isDisabled={!c.can.review} onClick={()=>c.resume('problems')}>重新处理 {problems} 个问题项…</Button>:null}</HStack>
   </Dialog>
  }
  return null

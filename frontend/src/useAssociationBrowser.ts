@@ -9,6 +9,8 @@ import type { Entry } from '../bindings/github.com/sunven/default-apps/internal/
 import { plainKey } from './keyboard'
 import { notify, dismissNotification } from './Notifications'
 import { matchesAssociationSource, type AssociationSourceFilter } from './associationSources'
+import { associationID } from './associationQueries'
+import { message } from './errors'
 
 export type BrowserView = 'app' | 'file' | 'scheme'
 export type ApplicationFilter = 'user' | 'system' | 'all'
@@ -179,6 +181,9 @@ type Action =
   | { type: 'inspectCopy'; app: AppCopy | null }
   | { type: 'closeDetails'; all?: boolean }
 
+// Narrowing the association list drops the per-list view state.
+const refiltered = { selectedID: null, reparseAnchor: null, reparseNotice: null, detailOpen: false, requestEntry: null, inspectedCopy: null } as const
+
 function selectApp(state: State, path: string, focus = false): State {
   return { ...state, reparseAnchor: null, selectedAppPath: path, selectedID: null, detailOpen: false, requestEntry: null, inspectedCopy: null,
     layout: { scroll: { associations: 0 }, focus: focus ? { kind: 'application', path } : undefined } }
@@ -218,10 +223,8 @@ function transition(state: State, action: Action): State {
     case 'reparseFailed': return state.reparseAnchor?.token === action.token ? { ...state, reparseAnchor: null, catalogError: action.error } : state
     case 'appQuery': return { ...state, appQuery: action.value, selectedAppPath: null, selectedID: null, layout: { scroll: { apps: 0, associations: 0 } } }
     case 'filter': return { ...state, filter: action.value, layout: { scroll: { associations: 0 } } }
-    case 'manualOnly': return { ...state, manualOnly: action.value, selectedID: null, reparseAnchor: null, reparseNotice: null,
-      detailOpen: false, requestEntry: null, inspectedCopy: null, layout: { scroll: { associations: 0 } } }
-    case 'sourceFilter': return { ...state, sourceFilter: action.value, selectedID: null, reparseAnchor: null, reparseNotice: null,
-      detailOpen: false, requestEntry: null, inspectedCopy: null, layout: { scroll: { associations: 0 } } }
+    case 'manualOnly': return { ...state, ...refiltered, manualOnly: action.value, layout: { scroll: { associations: 0 } } }
+    case 'sourceFilter': return { ...state, ...refiltered, sourceFilter: action.value, layout: { scroll: { associations: 0 } } }
     case 'clearSearch': {
       const next = action.apps || action.all ? { ...state, appQuery: '', selectedAppPath: null, selectedID: null } : state
       return { ...next, filter: !action.apps || action.all ? '' : state.filter, manualOnly: action.all ? false : state.manualOnly,
@@ -259,7 +262,7 @@ function transition(state: State, action: Action): State {
       return path ? selectApp(state, path, true) : state
     }
     case 'returnToRequest': {
-      const association = action.association, id = `${association.kind}:${association.key}`
+      const association = action.association, id = associationID(association)
       const entry = state.entries.find(entry => entry.id === id) ?? { id, association, name: association.key, resolved: true, extensions: [], mimeTypes: [], sources: [], unresolvedReason: '', diagnosticIdentifiers: [] }
       return { ...state, reparseAnchor: null, requestEntry: entry, detailOpen: true, inspectedCopy: null }
     }
@@ -362,7 +365,7 @@ export function useAssociationBrowser(environment?: { catalog?: CatalogAdapter; 
     try { const value = await catalog.startScan(); if (generation === lifecycle.current) acceptSnapshot(value) }
     catch (error) { if (generation === lifecycle.current) {
       if(scanNotification.current){dismissNotification(scanNotification.current.id);scanNotification.current=null}
-      dispatch({ type: 'catalogError', error: String(error) })
+      dispatch({ type: 'catalogError', error: message(error) })
     } }
   }, [catalog,acceptSnapshot])
   const retryCatalog = useCallback(async (silent=false) => {
@@ -375,7 +378,7 @@ export function useAssociationBrowser(environment?: { catalog?: CatalogAdapter; 
     } }
     catch (error) { if (generation === lifecycle.current) {
       if(!silent&&request===catalogSequence.current)dismissNotification('catalog:reload')
-      dispatch({ type: 'catalogFailed', request, error: String(error) })
+      dispatch({ type: 'catalogFailed', request, error: message(error) })
     } }
   }, [catalog])
   const reparse = useCallback(async () => {
@@ -391,13 +394,13 @@ export function useAssociationBrowser(environment?: { catalog?: CatalogAdapter; 
     catch (error) { if (generation === lifecycle.current) {
       dismissNotification(id)
       if(reparseNotification.current?.token===token)reparseNotification.current=null
-      dispatch({ type: 'reparseFailed', token, error: String(error) })
+      dispatch({ type: 'reparseFailed', token, error: message(error) })
     } }
   }, [catalog,acceptSnapshot])
   useEffect(() => {
     const generation = ++lifecycle.current
     const off = catalog.subscribe(value => { if (generation === lifecycle.current) acceptSnapshot(value) })
-    void catalog.getSnapshot().then(value => { if (generation === lifecycle.current) acceptSnapshot(value) }).catch(error => { if (generation === lifecycle.current) dispatch({ type: 'catalogError', error: String(error) }) })
+    void catalog.getSnapshot().then(value => { if (generation === lifecycle.current) acceptSnapshot(value) }).catch(error => { if (generation === lifecycle.current) dispatch({ type: 'catalogError', error: message(error) }) })
     void scan(undefined,true)
     void retryCatalog(true)
     return () => {
