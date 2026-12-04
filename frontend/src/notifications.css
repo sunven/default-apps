@@ -1,5 +1,6 @@
 .notification-host [data-sonner-toaster] {font-family:inherit;--width:26.25rem;--border-radius:var(--spacing-3)}
-.notification-host [data-sonner-toast] {user-select:text}
+/* Three-attribute selector so the glass beats sonner's own [data-styled=true] rule. */
+.notification-host [data-sonner-toast][data-styled] {user-select:text;background:color-mix(in oklab,var(--normal-bg,var(--glass-tint-strong)) 78%,transparent);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);border:0.0625rem solid var(--glass-border);box-shadow:var(--glass-shadow)}
 .notification-host [data-description] {overflow-wrap:anywhere;white-space:pre-line}
 .notification-host [data-close-button] {min-height:var(--spacing-6);min-width:var(--spacing-6)}
 .notification-actions {display:flex;flex-wrap:wrap;gap:var(--spacing-1-5);margin-top:var(--spacing-2)}

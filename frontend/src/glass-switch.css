@@ -1,0 +1,25 @@
+/* Liquid-glass segmented control: the lens is a pill of glass that slides with
+   spring easing. Its own fill is bent by an SVG feDisplacementMap filter
+   generated in GlassSwitch.tsx (objectBoundingBox units so WebKit renders it,
+   per-engine scale compensation, Snell profile, baked rim highlight). Labels
+   stay above the glass so text never distorts. */
+.glass-switch {--glass-plate:color-mix(in oklab,var(--bg) 84%,var(--color-background-muted));--glass-plate-hi:color-mix(in oklab,var(--bg) 97%,var(--color-background-muted));--glass-plate-lo:color-mix(in oklab,var(--bg) 90%,var(--color-background-muted));position:relative;display:block;padding:var(--spacing-1);border-radius:var(--r-md);background:var(--glass-control);box-shadow:var(--glass-rim),var(--glass-sheen)}
+.application-filter {margin-bottom:var(--spacing-4)}
+.glass-switch-defs {position:absolute;width:0;height:0;overflow:hidden;pointer-events:none}
+.glass-switch-lens {position:absolute;top:var(--spacing-1);left:var(--spacing-1);z-index:0;width:calc((100% - var(--spacing-1) * 2) / 3);height:calc(100% - var(--spacing-1) * 2);border-radius:var(--r-sm);background:light-dark(rgba(255,255,255,.72),rgba(255,255,255,.1));box-shadow:0 0.0625rem 0.125rem light-dark(rgba(46,33,23,.14),rgba(0,0,0,.4)),0 0.25rem 0.625rem -0.1875rem light-dark(rgba(46,33,23,.25),rgba(0,0,0,.5));transform:translateX(calc(var(--glass-switch-index,0) * 100%));transition:transform 460ms cubic-bezier(.32,1.3,.38,1);pointer-events:none}
+/* Opaque fill: the chroma passes sum in premultiplied space, so transparent
+   areas would darken. The accent glow is refracted into a moving highlight. */
+.glass-switch-refraction {position:absolute;inset:0;will-change:filter}
+.glass-switch-fill {position:absolute;inset:0;background:radial-gradient(88% 140% at 50% 118%,color-mix(in oklab,var(--action) 30%,var(--glass-plate)) 0%,var(--glass-plate) 62%),linear-gradient(180deg,var(--glass-plate-hi) 0%,var(--glass-plate) 55%,var(--glass-plate-lo) 100%)}
+.glass-switch-sheen {position:absolute;inset:0;border-radius:inherit;background:radial-gradient(130% 110% at 16% 0%,light-dark(rgba(255,255,255,.9),rgba(255,255,255,.26)) 0%,transparent 40%),linear-gradient(180deg,light-dark(rgba(255,255,255,.4),rgba(255,255,255,.08)) 0%,transparent 36%,light-dark(rgba(255,255,255,.16),rgba(255,255,255,.03)) 100%);box-shadow:inset 0 0 0 0.0625rem light-dark(rgba(255,255,255,.72),rgba(255,255,255,.16)),inset 0 0.0625rem 0.0625rem light-dark(rgba(255,255,255,.95),rgba(255,255,255,.3)),inset 0 -0.0625rem 0.1875rem light-dark(rgba(46,33,23,.1),rgba(0,0,0,.4))}
+.glass-switch-options {position:relative;z-index:1;display:flex;width:100%;align-items:stretch}
+.glass-switch-option {flex:1;min-width:0;display:flex;align-items:center;justify-content:center;gap:var(--spacing-1);min-height:var(--size-element-sm);padding:var(--spacing-1) var(--spacing-2);border:0;border-radius:var(--r-sm);background:transparent;appearance:none;font-family:inherit;font-size:var(--app-text-small);font-weight:500;color:var(--muted);cursor:pointer;transition:color var(--duration-fast) var(--ease-standard),background-color var(--duration-fast) var(--ease-standard)}
+.glass-switch-option .icon {width:var(--spacing-4);height:var(--spacing-4);flex:none}
+.glass-switch-option:hover {color:var(--ink)}
+.glass-switch-option:hover:not([aria-pressed=true]) {background:light-dark(rgba(255,255,255,.4),rgba(255,255,255,.06))}
+.glass-switch-option[aria-pressed=true] {color:var(--action)}
+.glass-switch-option:focus-visible {outline:0.125rem solid var(--action);outline-offset:calc(var(--spacing-0-5) * -1)}
+.view-navigation .glass-switch-option {padding:var(--spacing-1) var(--spacing-3);white-space:nowrap}
+@media (prefers-reduced-motion:reduce) {
+ .glass-switch-lens {transition:none}
+ .glass-switch-option {transition:none}}

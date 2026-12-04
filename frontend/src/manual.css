@@ -10,7 +10,7 @@
 .manual-file span {color:var(--muted)}
 .manual-error,.manual-unresolved {color:var(--warning);background:var(--warning-bg);padding:var(--spacing-2);border-radius:var(--r-sm);font-size:0.8125rem;line-height:1.7;overflow-wrap:anywhere}
 .manual-unresolved code {display:block}
-.manual-picked {display:grid;gap:var(--spacing-1);font-size:var(--spacing-3);line-height:1.7;padding:var(--spacing-2);margin-top:var(--spacing-2);background:var(--surface);border:0.0625rem solid var(--line);border-radius:var(--r-sm)}
+.manual-picked {display:grid;gap:var(--spacing-1);font-size:var(--spacing-3);line-height:1.7;padding:var(--spacing-2);margin-top:var(--spacing-2);background:var(--glass-control);box-shadow:var(--glass-rim);border:0;border-radius:var(--r-sm)}
 .manual-picked strong {font-weight:600}
 .manual-storage-warning {font-size:var(--spacing-3);color:var(--warning);max-width:15rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media (max-width:37.5rem) {

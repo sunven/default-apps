@@ -16,6 +16,7 @@ import { ApplicationIcon } from './ApplicationIcon'
 import { BatchBars, BatchCheckbox, BatchDialogs } from './Batch'
 import { Dialog } from './Dialog'
 import { FileDrop } from './FileDrop'
+import { GlassSwitch } from './GlassSwitch'
 import { useBatchSettings } from './useBatchSettings'
 import { Icon } from './Icon'
 import { LifecycleStatus, useRecoveryAction } from './Lifecycle'
@@ -86,6 +87,8 @@ function DefaultCell({ entry, rowError, observation }: { entry: Entry; rowError?
 
 const viewNames:Record<View,string> = {app:'应用',file:'文件类型',scheme:'URL 协议'}
 const appFilterNames:Record<ApplicationFilter,string> = {user:'非系统',system:'系统',all:'全部'}
+const appFilterOptions = (['user','system','all'] as ApplicationFilter[]).map(value=>({value,label:appFilterNames[value],ariaLabel:`${appFilterNames[value]}应用`}))
+const viewOptions = (['app','file','scheme'] as View[]).map(view=>({value:view,label:viewNames[view],ariaLabel:viewNames[view],icon:<Icon name={view}/>}))
 const entryName = (entry:Entry) => entry.name || entry.sources?.[0]?.rawInput || '关联'
 export default function App() {
  return <AssociationQueriesProvider><BrowserApp/></AssociationQueriesProvider>
@@ -178,7 +181,7 @@ function BrowserApp() {
  return <><NotificationHost/><VStack gap={0} className="app-shell">
   <header className="global-header">
    <HStack gap={2} align="center" className="product"><svg aria-hidden="true" viewBox="0 0 28 28"><path d="M15 3H6v22h16V10L15 3Zm0 0v7h7M9 17h10m-3-3 3 3-3 3"/></svg><Text>Default Apps<small>默认应用管理</small></Text></HStack>
-   <nav className="view-navigation" aria-label="浏览入口">{(['app','file','scheme'] as View[]).map(view=><Button label={viewNames[view]} icon={<Icon name={view}/>} variant="ghost" size="sm" key={view} aria-pressed={kind===view} onClick={()=>switchView(view)}/>)}</nav>
+   <GlassSwitch label="浏览入口" identity="navigation" className="view-navigation" value={kind} options={viewOptions} onChange={switchView}/>
    <HStack gap={1} align="center" className="header-actions"><SoftwareUpdate/><ManualActions/><ManualActions kind="application" showStorageWarning={false}/><Button label={snapshot?.scanning ? '正在扫描…' : '重新扫描应用'} icon={<Icon name="refresh"/>} variant="ghost" size="sm" isDisabled={snapshot?.scanning} onClick={()=>void scan(()=>setIssuesOpen(true))}/></HStack>
   </header>
   <LifecycleStatus changes={changes} observations={observations}/>{recovery.dialog}
@@ -188,7 +191,7 @@ function BrowserApp() {
   <Grid className={`browser-workspace ${kind==='app' ? '' : 'catalog-view'}`}>
    {kind==='app' ? <aside className="sidebar">
     <HStack gap={2} align="center" className="catalog-heading"><Heading level={2}>已安装应用</Heading><Text>{applicationMatches.length} / {snapshot?.apps?.length ?? 0}</Text></HStack>
-    <HStack gap={1} align="center" className="application-filter" role="group" aria-label="应用类型筛选">{(['user','system','all'] as ApplicationFilter[]).map(value=><Button label={`${appFilterNames[value]}应用`} variant="ghost" size="sm" key={value} aria-pressed={appFilter===value} onClick={()=>changeAppFilter(value)}>{appFilterNames[value]}</Button>)}</HStack>
+    <GlassSwitch label="应用类型筛选" value={appFilter} options={appFilterOptions} onChange={changeAppFilter}/>
     <TextInput containerClassName="search-field" label="搜索应用" aria-label="搜索应用名称、版本、路径或声明" ref={appSearch} type="search" autoComplete="off" hasAutoCorrect={false} autoCapitalize="none" hasSpellCheck={false} startIcon={<Icon name="search"/>} placeholder="名称、版本、路径或声明" value={appQuery} onChange={actions.setAppQuery} onKeyDown={event=>searchKey(event,true)}/>
     <VStack gap={0} ref={appList} className="application-list" role="region" aria-label="已安装应用列表" onKeyDown={event=>listKey(event,true)}>{applicationMatches.map(({item,associationCount})=><Item as="button" role="button" key={item.app.path} data-app-path={item.app.path} className="application-row" tabIndex={item.app.path===selectedApp?.app.path || (!selectedApp && item===applicationMatches[0]?.item) ? 0 : -1} aria-pressed={item.app.path===selectedApp?.app.path} aria-label={`${item.app.name} ${item.app.version} ${item.app.path}${item.app.system ? ' 系统应用' : ''}`} isSelected={item.app.path===selectedApp?.app.path} onClick={()=>selectApp(item.app.path)} startContent={<ApplicationIcon app={item.app} className="application-icon--row"/>} label={<HStack as="span" gap={2} align="center" wrap="wrap"><strong>{item.app.name}</strong><SystemAppBadge app={item.app}/></HStack>} description={`版本 ${item.app.version || '未知'} · ${associationCount} 个关联`} endContent={<Icon name="chevron"/>}/>)}</VStack>
    </aside> : null}
